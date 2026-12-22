@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: circle-template-ice-storm
+expected_outcome: |
+  A one-shot transparent WebM, top-down, framed exactly as the 40 ft x 40 ft bounding box of a 20-ft-radius circle, with a recognisably icy blue-white look (hail impacts and ground frost, not recoloured fire), starting and ending transparent and staying inside the frame. The reply states feet, grid squares and pixels per square.

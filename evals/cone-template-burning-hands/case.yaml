@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: cone-template-burning-hands
+expected_outcome: |
+  A one-shot transparent VP9 WebM of an original fire cone, framed as the cone's 15 ft x 15 ft bounding box with the apex at the middle of the left edge pointing right, first and last frames empty, nothing cut off by the frame. The reply states the size in feet and grid squares, pixels per square, where the origin is, and what was and was not verified. The .blend and build script are delivered with it.

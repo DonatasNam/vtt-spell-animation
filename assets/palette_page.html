@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Palette</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --stage: #4a5038; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: #17181b; color: #e6e6e6;
+         font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 2px; font-weight: 600; }
+  .sub { color: #9a9ca3; margin: 0 0 16px; }
+  .wrap { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .left { flex: 1 1 380px; max-width: 660px; }
+  .right { flex: 1 1 320px; max-width: 440px; }
+  .stage { background: var(--stage); border-radius: 8px; overflow: hidden; line-height: 0; }
+  .stage.checker { background: repeating-conic-gradient(#3a3a3a 0% 25%, #555 0% 50%) 0 0 / 24px 24px; }
+  canvas { width: 100%; height: auto; display: block; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .bar span { color: #9a9ca3; }
+  button { font: inherit; color: inherit; background: #2a2c31; border: 1px solid #3c3f46;
+           border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover { background: #34373d; }
+  button.primary { background: #3b6fd8; border-color: #3b6fd8; color: #fff; }
+  button.primary:hover { background: #4a7ee6; }
+  .sw { width: 28px; height: 28px; padding: 0; border-radius: 50%; }
+  .sw.on { outline: 2px solid #fff; outline-offset: 1px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #9a9ca3;
+       margin: 18px 0 8px; font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  .role { display: grid; grid-template-columns: 44px 1fr 92px 30px 30px; gap: 8px; align-items: center;
+          padding: 6px 8px; border-radius: 6px; }
+  .role:hover { background: #22242a; }
+  .role b { font-weight: 600; }
+  input[type=color] { width: 44px; height: 30px; padding: 0; border: 1px solid #3c3f46;
+                      border-radius: 6px; background: none; cursor: pointer; }
+  input[type=text] { width: 100%; font: 13px ui-monospace, Consolas, monospace; color: inherit;
+                     background: #101114; border: 1px solid #3c3f46; border-radius: 6px; padding: 5px 7px; }
+  .was { width: 30px; height: 30px; border-radius: 6px; border: 1px solid #3c3f46; padding: 0; }
+  .eye { padding: 3px 0; }
+  input[type=range] { flex: 1; }
+  textarea { width: 100%; height: 76px; resize: vertical; font: 12px ui-monospace, Consolas, monospace;
+             color: inherit; background: #101114; border: 1px solid #3c3f46; border-radius: 6px; padding: 8px; }
+  .note { color: #9a9ca3; font-size: 13px; margin: 8px 0 0; }
+  label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1 id="title">Palette</h1>
+<p class="sub" id="sub"></p>
+<div class="wrap">
+  <div class="left">
+    <div class="stage" id="stage"><canvas id="cv"></canvas></div>
+    <div class="bar">
+      <span>Map behind it</span>
+      <button class="sw on" data-bg="#4a5038" style="background:#4a5038" title="Dark ground"></button>
+      <button class="sw" data-bg="#d8d2c0" style="background:#d8d2c0" title="Light ground"></button>
+      <button class="sw" data-bg="#7f8388" style="background:#7f8388" title="Stone"></button>
+      <button class="sw" data-bg="#0c0d10" style="background:#0c0d10" title="Black"></button>
+      <button class="sw" data-bg="checker" title="Transparent"
+              style="background:repeating-conic-gradient(#3a3a3a 0% 25%,#777 0% 50%) 0 0/14px 14px"></button>
+      <input type="color" id="bgpick" value="#4a5038" title="Any colour">
+      <label style="margin-left:auto"><input type="checkbox" id="showorig"> Show the original</label>
+    </div>
+    <p class="note">The picture updates as you choose, but it is an estimate worked out from the rendered
+      frame. Send the palette back to Claude to get the real render in these colours.</p>
+  </div>
+  <div class="right">
+    <div id="presetbox">
+      <h2>Start from a preset</h2>
+      <div class="bar" id="presets" style="margin-top:0"></div>
+    </div>
+    <h2>Colours</h2>
+    <div id="roles"></div>
+    <div class="bar">
+      <span>Shift all hues</span>
+      <input type="range" id="hue" min="-180" max="180" value="0">
+      <button id="reset">Reset</button>
+    </div>
+    <h2>Send it back</h2>
+    <textarea id="out" readonly></textarea>
+    <div class="bar">
+      <button class="primary" id="copy">Copy</button>
+      <span id="copied"></span>
+    </div>
+    <p class="note">Paste the copied line into the chat with Claude.</p>
+  </div>
+</div>
+<script>
+const DATA = __DATA__;
+const IMAGE = "__IMAGE__";
+const PRESETS = {
+  Fire:      {main: "#ff5919", accent: "#ffb347", hot: "#fff4d6", deep: "#7a1200"},
+  Frost:     {main: "#38b6ff", accent: "#a8e6ff", hot: "#f2fbff", deep: "#0b3a7a"},
+  Lightning: {main: "#6f8cff", accent: "#c9d4ff", hot: "#ffffff", deep: "#1d1f8a"},
+  Radiant:   {main: "#ffc83d", accent: "#fff0a8", hot: "#fffdf0", deep: "#9a5a00"},
+  Necrotic:  {main: "#7d2bd6", accent: "#b6ff5c", hot: "#eaffd0", deep: "#1c0638"},
+  Acid:      {main: "#6fdc1f", accent: "#d6ff4a", hot: "#f6ffd0", deep: "#1f5200"},
+  Arcane:    {main: "#b04dff", accent: "#ff7de9", hot: "#fbe8ff", deep: "#3a0a78"},
+  Psychic:   {main: "#ff4fb0", accent: "#ffa6dc", hot: "#fff0fa", deep: "#6a0f52"},
+  Nature:    {main: "#3fbf5a", accent: "#c8e86a", hot: "#f4ffd8", deep: "#0f4a25"},
+  Blood:     {main: "#d1121f", accent: "#ff6a5c", hot: "#ffe1d6", deep: "#4a0008"},
+  Water:     {main: "#1fa3c4", accent: "#7fe3e0", hot: "#eaffff", deep: "#063a5c"},
+  Shadow:    {main: "#5a4a8a", accent: "#a08cd8", hot: "#e6dcff", deep: "#120a24"}
+};
+
+const names = Object.keys(DATA.roles);
+const orig = names.map(k => norm(DATA.roles[k]) || "#ffffff");
+let cur = orig.slice();
+let hueBase = null, highlight = -1;
+
+// ---- colour maths (OKLab) -------------------------------------------------
+const LIN = new Float32Array(256);
+for (let i = 0; i < 256; i++) { const c = i / 255; LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+function enc(c) { c = c < 0 ? 0 : c > 1 ? 1 : c; return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055)); }
+function toLab(r, g, b) {
+  r = LIN[r]; g = LIN[g]; b = LIN[b];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+          1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+          0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+function toRgb(L, a, b) {
+  let l = L + 0.3963377774 * a + 0.2158037573 * b;
+  let m = L - 0.1055613458 * a - 0.0638541728 * b;
+  let s = L - 0.0894841775 * a - 1.2914855480 * b;
+  l = l * l * l; m = m * m * m; s = s * s * s;
+  return [enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+          enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+          enc(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)];
+}
+function norm(h) {
+  h = String(h).trim().replace(/^#/, "").toLowerCase();
+  if (/^[0-9a-f]{3}$/.test(h)) h = h.replace(/./g, "$&$&");
+  return /^[0-9a-f]{6}$/.test(h) ? "#" + h : null;
+}
+function hexLab(h) { return toLab(parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)); }
+function labHex(L, a, b) { return "#" + toRgb(L, a, b).map(v => v.toString(16).padStart(2, "0")).join(""); }
+function clamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
+
+// ---- the frame -------------------------------------------------------------
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d", {willReadFrequently: true});
+let W = 0, H = 0, N = 0, src, outImg, PL, PA, PB, WT, DOM;
+const CHROMA_MIN = 0.03;
+const O = orig.map(hexLab).map(([L, a, b]) => ({L, a, b, C: Math.hypot(a, b), h: Math.atan2(b, a)}));
+
+const img = new Image();
+img.onload = () => {
+  const k = Math.min(1, 640 / Math.max(img.width, img.height));
+  W = cv.width = Math.round(img.width * k); H = cv.height = Math.round(img.height * k); N = W * H;
+  ctx.drawImage(img, 0, 0, W, H);
+  src = ctx.getImageData(0, 0, W, H);
+  outImg = ctx.createImageData(W, H);
+  prepare();
+  draw();
+};
+img.src = IMAGE;
+
+// For every pixel: how strongly it belongs to each palette role. Coloured
+// pixels go to the roles nearest in hue; grey ones to grey roles by lightness.
+function prepare() {
+  const R = names.length, d = src.data;
+  PL = new Float32Array(N); PA = new Float32Array(N); PB = new Float32Array(N);
+  WT = new Float32Array(N * R); DOM = new Int8Array(N).fill(-1);
+  const w = new Float32Array(R);
+  for (let i = 0; i < N; i++) {
+    if (!d[i * 4 + 3]) continue;
+    const [L, a, b] = toLab(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    PL[i] = L; PA[i] = a; PB[i] = b;
+    const C = Math.hypot(a, b), h = Math.atan2(b, a);
+    const t = clamp((C - 0.01) / 0.04, 0, 1), gate = t * t * (3 - 2 * t);
+    let sumC = 0, sumG = 0;
+    for (let r = 0; r < R; r++) {
+      if (O[r].C >= CHROMA_MIN) {
+        let dh = Math.abs(h - O[r].h); if (dh > Math.PI) dh = 2 * Math.PI - dh;
+        w[r] = 1 / (dh * dh + 0.01); sumC += w[r];
+      } else {
+        const dl = (L - O[r].L) / 0.2;
+        w[r] = Math.exp(-dl * dl); sumG += w[r];
+      }
+    }
+    let best = 0;
+    for (let r = 0; r < R; r++) {
+      const v = O[r].C >= CHROMA_MIN ? gate * w[r] / (sumC || 1) : (1 - gate) * w[r] / Math.max(1, sumG);
+      WT[i * R + r] = v;
+      if (v > best) { best = v; DOM[i] = r; }
+    }
+  }
+}
+
+function draw() {
+  if (!src) return;
+  const R = names.length, d = src.data, o = outImg.data;
+  if (document.getElementById("showorig").checked) { ctx.putImageData(src, 0, 0); return; }
+  const T = cur.map(hexLab).map(([L, a, b], r) => {
+    const C = Math.hypot(a, b), old = O[r];
+    const dh = C > 0.02 && old.C >= CHROMA_MIN ? Math.atan2(b, a) - old.h : 0;
+    return {L, a, b, cos: Math.cos(dh), sin: Math.sin(dh), kC: old.C >= CHROMA_MIN ? Math.min(4, C / old.C) : 0,
+            kL: clamp(L / Math.max(old.L, 0.05), 0.25, 3), same: cur[r] === orig[r]};
+  });
+  for (let i = 0; i < N; i++) {
+    const al = d[i * 4 + 3];
+    if (!al) { o[i * 4 + 3] = 0; continue; }
+    const L = PL[i], a = PA[i], b = PB[i];
+    let nL = L, na = a, nb = b;
+    for (let r = 0; r < R; r++) {
+      const wt = WT[i * R + r];
+      if (wt < 0.002 || T[r].same) continue;
+      const t = T[r], old = O[r];
+      let tL, ta, tb;
+      if (old.C >= CHROMA_MIN) {
+        tL = Math.min(1, L * t.kL);
+        ta = (a * t.cos - b * t.sin) * t.kC; tb = (a * t.sin + b * t.cos) * t.kC;
+      } else if (old.L < 0.05) {
+        tL = clamp(L + t.L - old.L, 0, 1); ta = t.a; tb = t.b;
+      } else {
+        const f = clamp(L / old.L, 0, 1.5);
+        tL = Math.min(1, L * t.kL); ta = t.a * f; tb = t.b * f;
+      }
+      nL += wt * (tL - L); na += wt * (ta - a); nb += wt * (tb - b);
+    }
+    const c = toRgb(nL, na, nb);
+    o[i * 4] = c[0]; o[i * 4 + 1] = c[1]; o[i * 4 + 2] = c[2];
+    o[i * 4 + 3] = highlight >= 0 && DOM[i] !== highlight ? al * 0.12 : al;
+  }
+  ctx.putImageData(outImg, 0, 0);
+}
+
+// ---- controls --------------------------------------------------------------
+document.getElementById("title").textContent = "Colours for " + DATA.name;
+document.getElementById("sub").textContent = "Frame " + DATA.frame + ", the point where the most of the effect is on screen.";
+document.title = "Palette: " + DATA.name;
+
+const rolesEl = document.getElementById("roles");
+const rows = names.map((name, r) => {
+  const row = document.createElement("div"); row.className = "role";
+  const pick = Object.assign(document.createElement("input"), {type: "color", value: cur[r]});
+  const label = document.createElement("b"); label.textContent = name;
+  const text = Object.assign(document.createElement("input"), {type: "text", value: cur[r], spellcheck: false});
+  const was = Object.assign(document.createElement("button"), {className: "was", title: "Back to " + orig[r]});
+  was.style.background = orig[r];
+  const eye = Object.assign(document.createElement("button"), {className: "eye", textContent: "\u25ce",
+    title: "Hold to see roughly which parts use this colour"});
+  pick.oninput = () => set(r, pick.value);
+  text.onchange = () => { const v = norm(text.value); if (v) set(r, v); else text.value = cur[r]; };
+  was.onclick = () => set(r, orig[r]);
+  const on = () => { highlight = r; draw(); }, off = () => { highlight = -1; draw(); };
+  eye.onpointerdown = on; eye.onpointerup = off; eye.onpointerleave = off;
+  row.append(pick, label, text, was, eye); rolesEl.append(row);
+  return {pick, text};
+});
+
+function set(r, hex, keepHue) {
+  cur[r] = hex;
+  if (!keepHue) { hueBase = null; document.getElementById("hue").value = 0; }
+  refresh();
+}
+function refresh() {
+  rows.forEach((row, r) => { row.pick.value = cur[r]; row.text.value = cur[r]; });
+  const pal = {}; names.forEach((n, r) => pal[n] = cur[r]);
+  document.getElementById("out").value = "Use this palette for " + DATA.name + ": " + JSON.stringify(pal);
+  draw();
+}
+
+const presetsEl = document.getElementById("presets");
+const standard = ["main", "accent", "hot", "deep"].filter(n => names.includes(n));
+if (!standard.length) document.getElementById("presetbox").style.display = "none";
+for (const [label, p] of Object.entries(PRESETS)) {
+  const b = document.createElement("button"); b.textContent = label;
+  b.style.borderLeft = "10px solid " + p.main;
+  b.onclick = () => { standard.forEach(n => cur[names.indexOf(n)] = p[n]); hueBase = null;
+                      document.getElementById("hue").value = 0; refresh(); };
+  presetsEl.append(b);
+}
+
+document.getElementById("hue").oninput = e => {
+  if (!hueBase) hueBase = cur.slice();
+  const th = e.target.value * Math.PI / 180, c = Math.cos(th), s = Math.sin(th);
+  cur = hueBase.map(h => { const [L, a, b] = hexLab(h); return labHex(L, a * c - b * s, a * s + b * c); });
+  refresh();
+};
+document.getElementById("reset").onclick = () => { cur = orig.slice(); hueBase = null;
+  document.getElementById("hue").value = 0; refresh(); };
+document.getElementById("showorig").onchange = draw;
+
+const stage = document.getElementById("stage");
+function setBg(v, btn) {
+  document.querySelectorAll(".sw").forEach(b => b.classList.toggle("on", b === btn));
+  stage.classList.toggle("checker", v === "checker");
+  if (v !== "checker") document.documentElement.style.setProperty("--stage", v);
+}
+document.querySelectorAll(".sw").forEach(b => b.onclick = () => setBg(b.dataset.bg, b));
+document.getElementById("bgpick").oninput = e => setBg(e.target.value, null);
+
+document.getElementById("copy").onclick = async () => {
+  const ta = document.getElementById("out");
+  let ok = false;
+  try { await navigator.clipboard.writeText(ta.value); ok = true; }
+  catch (err) { ta.select(); try { ok = document.execCommand("copy"); } catch (e) {} }
+  document.getElementById("copied").textContent = ok ? "Copied." : "Select the text above and copy it.";
+};
+refresh();
+</script>
+</body>
+</html>
