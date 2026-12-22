@@ -533,6 +533,218 @@ def shape_shock(g):
     return g.mul(edge, body, n, g.a)
 
 
+BEAM_KINDS = ("light", "fire", "lightning", "cold", "acid", "shadow", "force")
+_BEAM_RAGGED = dict(light=0.12, fire=0.5, lightning=0.25, cold=0.32, acid=0.45, shadow=0.5, force=0.0)
+
+
+def make_shape_beam(edge, core, aspect=4.0, kind="light", soft=False, rim=None, cone=False,
+                    flare=0.0, bolt=0.0, ragged=None, start=0.012, taper=None):
+    """Beam, cone or bolt along a quad: it leaves the quad's left end (-X) and
+    runs toward +X. Scale the quad to (length / 2, frame height / 2) and pass
+    aspect = length / frame height (1 for a cone's square frame), so the ends
+    stay in proportion and the texture is not stretched.
+
+        color = (head, width, time, opacity)          line or bolt
+        color = (head, tail,  time, opacity)          cone=True
+    head     how far it reaches, 0..1 of the quad's length. Keep it at or
+             below about 0.985 so the tip stays inside the frame.
+    width    half-thickness, 0..1 of the frame's half-height
+    tail     cone only: where the near end is, 0..1. Leave it at 0 while the
+             cone sprays from the caster; raise it to let the cone leave the
+             caster and die away at the far end. A cone always fills its
+             template angle, so it has no width.
+    time     keep increasing it (about +0.08 per frame): the inside streams
+             toward the tip
+    opacity  overall alpha
+
+    kind is what the beam is made of, and changes its inside and its edge:
+        light      straight fast streaks, smooth edge
+        fire       billowing, tongues licking off the edge
+        lightning  thin jagged strands that jump every frame, inside a glow
+        cold       faceted like broken ice, barbed edge
+        acid       blobs and bubbles, an edge that drips and has holes
+        shadow     wispy and smoky; pass a dark `core` and a pale `edge`
+        force      a clear pane with bright borders and chevrons travelling
+    A new material is a new branch here, not a recolour of another one:
+    frost that is blue fire still reads as fire.
+
+    The colours are fixed in the material and run across the beam from `rim`
+    at the very outside (defaults to `edge`) through `edge` to `core`, which
+    fills only the middle: a beam that is white from side to side reads as a
+    blank bar. soft=True gives a plain glow of the same outline in the `edge`
+    colour, for the halo and the black backing.
+
+    Geometry:
+        cone   True for a cone template: zero width at the caster, as wide as
+               it is long at the far end (the 5e cone)
+        flare  line only: how much wider it is at the caster than at the tip
+               (0.3 is plenty); gives the beam a direction in a still frame
+        bolt   line only: length of a travelling bolt, 0..1 of the quad. The
+               near end then follows the head instead of staying at the caster
+        ragged how much the edge ripples; defaults to suit the kind
+        taper  (start, tip): how long each end takes to reach full width, in
+               half-widths. 1 is a round cap; the defaults are pointed, which
+               is what stops a wide beam looking like a capsule
+    """
+    kind = kind.lower()
+    if kind not in BEAM_KINDS:
+        raise ValueError(f"beam kind '{kind}' is not one of {BEAM_KINDS}")
+    rag = _BEAM_RAGGED[kind] if ragged is None else ragged
+    if taper is None:
+        taper = (0.5, 0.15) if cone else ((5.0, 1.0) if bolt else (2.0, 1.2))
+
+    def shape_beam(g):
+        nt = g.nt
+        X, Y = g.co["X"], g.co["Y"]
+        u = g.m("MULTIPLY", g.m("ADD", X, 1.0), 0.5)
+        av = g.m("ABSOLUTE", Y)
+        head, time = g.p["X"], g.p["Z"]
+        if cone:
+            wparam, near = 1.0, g.m("MAXIMUM", g.p["Y"], start)
+        else:
+            wparam = g.m("MAXIMUM", g.p["Y"], 0.001)
+            near = g.m("MAXIMUM", g.m("SUBTRACT", head, bolt), start) if bolt else start
+
+        if cone:
+            prof = g.m("DIVIDE", g.m("SUBTRACT", u, start), 1.0 - start, clamp=True)
+        elif flare:
+            back = g.m("SUBTRACT", 1.0, u, clamp=True)
+            prof = g.add(1.0, g.m("MULTIPLY", g.m("MULTIPLY", back, back), flare))
+        else:
+            prof = 1.0
+        # across-coordinate for textures: in a cone it fans out from the caster
+        across = g.m("DIVIDE", Y, g.m("MAXIMUM", prof, 0.08)) if cone else Y
+
+        def stream(sx, sy, speed):
+            """Coordinates that flow toward the tip; sx < sy makes streaks."""
+            vec = nt.nodes.new("ShaderNodeCombineXYZ")
+            nt.links.new(g.m("SUBTRACT", g.m("MULTIPLY", X, aspect * sx), g.m("MULTIPLY", time, speed)),
+                         vec.inputs[0])
+            nt.links.new(g.m("MULTIPLY", across, sy), vec.inputs[1])
+            return vec.outputs[0]
+
+        def voronoi(vector, scale, feature="F1", w=None):
+            n = nt.nodes.new("ShaderNodeTexVoronoi")
+            n.feature = feature
+            if w is not None:
+                n.voronoi_dimensions = "4D"
+                nt.links.new(w, n.inputs["W"])
+            nt.links.new(vector, n.inputs["Vector"])
+            n.inputs["Scale"].default_value = scale
+            return n
+
+        # ---- the texture each material is made of, and its edge ripple ----
+        dist = None
+        if kind == "light":
+            n1 = g.noise(3.0, 2, 0.5, 0.0, w=g.m("MULTIPLY", time, 0.2), vector=stream(0.10, 2.6, 1.6))
+        elif kind == "fire":
+            n1 = g.noise(3.0, 4, 0.6, 0.4, w=g.m("MULTIPLY", time, 0.35), vector=stream(0.35, 1.6, 1.0))
+        elif kind == "lightning":
+            n1 = g.noise(2.0, 2, 0.5, 0.0, w=g.m("MULTIPLY", time, 12.0), vector=stream(0.4, 0.0, 0.0))
+        elif kind == "cold":
+            n0 = g.noise(2.5, 3, 0.6, 0.2, vector=stream(0.3, 1.5, 0.5))
+            n1 = g.m("FRACT", g.add(g.m("MULTIPLY", u, aspect * 1.7), g.m("MULTIPLY", n0, 0.8),
+                                    g.m("MULTIPLY", time, -0.25)))               # sawtooth: barbs
+        elif kind == "acid":
+            dist = voronoi(stream(0.6, 0.9, 0.45), 3.2, "SMOOTH_F1", g.m("MULTIPLY", time, 0.25)).outputs["Distance"]
+            n1 = g.m("SUBTRACT", 1.0, g.m("MULTIPLY", dist, 1.3), clamp=True)
+        elif kind == "shadow":
+            n1 = g.noise(2.6, 5, 0.65, 1.2, w=g.m("MULTIPLY", time, 0.3), vector=stream(0.25, 1.4, 0.7))
+        else:
+            n1 = None
+
+        # ---- outline: width along the length, ripple, and the two ends ----
+        width = g.m("MULTIPLY", wparam, prof)
+        if rag and n1 is not None:
+            width = g.m("MULTIPLY", width, g.add(1.0 - rag * 0.5, g.m("MULTIPLY", n1, rag)))
+
+        def cap(d, length):
+            c = g.m("DIVIDE", g.m("MULTIPLY", d, 2.0 * aspect), g.m("MULTIPLY", wparam, length), clamp=True)
+            if length <= 1.0:
+                return g.m("SQRT", g.m("MULTIPLY", c, g.m("SUBTRACT", 2.0, c)))
+            return g.m("POWER", c, 0.6)
+        local = g.mul(width, cap(g.m("SUBTRACT", head, u), taper[1]), cap(g.m("SUBTRACT", u, near), taper[0]))
+        on = g.m("GREATER_THAN", local, 0.001)
+        local = g.m("MAXIMUM", local, 0.0005)
+        t = g.m("SUBTRACT", 1.0, g.m("DIVIDE", av, local), clamp=True)
+        if soft:
+            return g.mul(g.m("POWER", t, 1.7), on, g.a), g.ramp(t, [(0.0, edge), (1.0, edge)])
+
+        # ---- inside: opacity and heat (which colour of the ramp) ----
+        firm = g.m("MULTIPLY", t, 30.0, clamp=True)
+        edge_t = t
+        if cone and kind != "shadow":   # a cone is wide: without this its middle is one white wedge
+            t = g.m("MULTIPLY", t, 0.62)
+        if kind == "light":
+            alpha = g.m("MULTIPLY", edge_t, 6.0, clamp=True)
+            heat = g.add(g.m("MULTIPLY", t, 1.15), g.m("MULTIPLY", g.m("SUBTRACT", n1, 0.5), 0.9))
+        elif kind == "fire":
+            lick = g.add(edge_t, g.m("MULTIPLY", g.m("SUBTRACT", n1, 0.55), 0.7))
+            alpha = g.mul(g.m("MULTIPLY", lick, 4.0, clamp=True), firm)
+            heat = g.add(t, g.m("MULTIPLY", g.m("SUBTRACT", n1, 0.5), 1.2))
+        elif kind == "lightning":
+            def strand(seed, thick, scale, amp):
+                n = g.noise(scale, 3, 0.6, 0.0, w=g.add(g.m("MULTIPLY", time, 12.0), seed),
+                            vector=stream(0.45, 0.0, 0.0))
+                off = g.mul(g.m("SUBTRACT", n, 0.5), local, amp)
+                d = g.m("ABSOLUTE", g.m("SUBTRACT", Y, off))
+                return g.m("SUBTRACT", 1.0, g.m("DIVIDE", d, g.m("MULTIPLY", local, thick)), clamp=True)
+
+            def gate(seed):                     # forks come and go along the length
+                n = g.noise(1.6, 2, 0.5, 0.0, w=g.add(g.m("MULTIPLY", time, 12.0), seed), vector=stream(0.3, 0.0, 0.0))
+                return g.m("MULTIPLY", g.m("SUBTRACT", n, 0.47), 7.0, clamp=True)
+            lines = g.m("MAXIMUM", strand(0.0, 0.13, 3.6, 2.6),
+                        g.m("MAXIMUM", g.m("MULTIPLY", strand(31.7, 0.07, 5.0, 3.6), gate(7.0)),
+                            g.m("MULTIPLY", strand(63.1, 0.06, 4.4, 4.0), gate(19.0))))
+            glow = g.m("MULTIPLY", g.m("POWER", edge_t, 2.0), 0.4)
+            alpha = g.m("MAXIMUM", g.m("MULTIPLY", lines, 4.0, clamp=True), glow)
+            heat = g.add(g.m("MULTIPLY", lines, 1.3), g.m("MULTIPLY", glow, 0.5))
+        elif kind == "cold":
+            vec = stream(0.28, 1.3, 0.5)
+            cells = voronoi(vec, 4.5, "F1")
+            sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+            nt.links.new(cells.outputs["Color"], sep.inputs[0])
+            seam = voronoi(vec, 4.5, "DISTANCE_TO_EDGE").outputs["Distance"]
+            crack = g.m("SUBTRACT", 1.0, g.m("DIVIDE", seam, 0.06), clamp=True)
+            alpha = g.m("MULTIPLY", edge_t, 9.0, clamp=True)
+            heat = g.add(g.m("MULTIPLY", t, 0.75), g.m("MULTIPLY", g.m("SUBTRACT", sep.outputs[0], 0.5), 0.8),
+                         g.m("MULTIPLY", crack, 0.45))
+        elif kind == "acid":
+            body = g.add(g.m("MULTIPLY", edge_t, 1.35), g.m("MULTIPLY", g.m("SUBTRACT", n1, 0.62), 1.3))
+            alpha = g.mul(g.m("MULTIPLY", body, 5.0, clamp=True), firm)
+            ring = g.m("SUBTRACT", 1.0, g.m("DIVIDE", g.m("ABSOLUTE", g.m("SUBTRACT", dist, 0.32)), 0.05), clamp=True)
+            heat = g.add(g.m("MULTIPLY", t, 0.7), g.m("MULTIPLY", g.m("SUBTRACT", n1, 0.5), 0.8),
+                         g.m("MULTIPLY", ring, 0.4))
+        elif kind == "shadow":
+            wisp = g.mul(g.m("POWER", edge_t, 0.7), g.add(0.3, g.m("MULTIPLY", n1, 1.2)), 1.25)
+            alpha = g.mul(g.m("MINIMUM", wisp, 1.0), g.m("MULTIPLY", edge_t, 4.0, clamp=True))
+            heat = g.add(g.m("MULTIPLY", t, 1.25), g.m("MULTIPLY", g.m("SUBTRACT", n1, 0.5), 0.7))
+        else:                                                       # force
+            border = g.m("SUBTRACT", 1.0, g.m("DIVIDE", g.m("ABSOLUTE", g.m("SUBTRACT", edge_t, 0.09)), 0.07), clamp=True)
+            ph = g.m("FRACT", g.add(g.m("MULTIPLY", u, aspect * 0.8), g.m("MULTIPLY", g.m("ABSOLUTE", across), 0.4),
+                                    g.m("MULTIPLY", time, -0.9)))
+            band = g.m("SUBTRACT", 1.0, g.m("DIVIDE", g.m("ABSOLUTE", g.m("SUBTRACT", ph, 0.5)), 0.06), clamp=True)
+            alpha = g.mul(g.m("MAXIMUM", g.m("MAXIMUM", border, band), 0.38), g.m("MULTIPLY", edge_t, 25.0, clamp=True))
+            heat = g.add(g.m("MAXIMUM", g.m("MULTIPLY", border, 0.75), band), 0.12)
+        color = g.ramp(g.m("MINIMUM", g.m("MAXIMUM", heat, 0.0), 1.0),
+                       [(0.0, rim or edge), (0.22, edge), (0.6, mix(edge, core, 0.55)), (0.86, core)])
+        return g.mul(g.m("MINIMUM", alpha, 1.0), on, g.a), color
+    return shape_beam
+
+
+def beam_envelope(age, line_width, tip=0.985, travel=2, overshoot=1.2, hold=15, collapse=11):
+    """(head, width, opacity) for a beam that fired `age` frames ago: it
+    covers its length in `travel` frames, overshoots its width by `overshoot`
+    for about four frames, holds at `line_width` until `hold`, thins to a
+    thread over `collapse` frames and only then goes out. Before it fires
+    everything is 0."""
+    if age < 0:
+        return 0.0, 0.0, 0.0
+    head = tip * clamp01((age + 1) / travel)
+    width = line_width * (1 + overshoot * spike(age, 1.5, 2.2)) * (1 - 0.92 * ramp(age, hold, hold + collapse))
+    return head, width, 1 - ramp(age, hold + collapse - 4, hold + collapse + 4)
+
+
 def make_shape_range_rings(radius_units, step=1.0, spokes=8, ticks=36):
     """Measured ground sigil for a circle template. Scale the quad to
     `radius_units`; the outer ring then sits on the template edge and inner

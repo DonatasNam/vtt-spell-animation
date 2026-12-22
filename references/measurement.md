@@ -33,6 +33,10 @@ Notes:
   box is L x L. Build the effect with its apex at the world origin and keep
   everything inside the triangle from the apex to the far corners
   (|y| <= x/2), fading before the boundary.
+- **Ends of a line or cone.** The origin is on the frame edge, so anything
+  centred there (a charge glow, a muzzle flash) is cut in half and fails the
+  border check. Inset such effects by their own radius and let the beam or
+  cone itself start at the edge. The same goes for a flare at the far end.
 - **Line.** A 5-ft-wide line is only one square tall, which is too thin to
   hold glow. Either keep the effect within the strip, or render a taller frame
   (say 3 squares) with the line centred and state the padding in the reply so

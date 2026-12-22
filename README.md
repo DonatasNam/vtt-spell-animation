@@ -26,7 +26,7 @@ Built and tested on Windows only.
 - `SKILL.md` - the instructions Claude follows
 - `scripts/fxkit.py` - Blender helper module: shaders, shapes, symbols, palette
 - `scripts/vtt_tool.py` - the pipeline: init, build, render, sheet, palette, encode, check, done
-- `assets/` - three example build scripts, the colour-picker page, and the school-of-magic symbols
+- `assets/` - five example build scripts, the colour-picker page, and the school-of-magic symbols
 - `references/` - how template shapes map to the frame
 - `evals/` - test cases for the skill
 

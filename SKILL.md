@@ -13,7 +13,7 @@ The work is done by two bundled files, so most of your effort should go into
 design and review rather than plumbing:
 
 - `scripts/fxkit.py` - Blender helper module: scene setup, a library of effect
-  shaders (glow, hollow halo, sparkle, rays, shockwave, fire, cracks, scorch,
+  shaders (glow, hollow halo, sparkle, rays, shockwave, beam, fire, cracks, scorch,
   smoke, measured range rings, swirls, trails, outlines), school-of-magic
   symbols and damage-type emblems,
   mesh builders, the colour palette, and animation helpers. Read its
@@ -22,11 +22,17 @@ design and review rather than plumbing:
   `palette`, `encode`, `check`, `done`. It finds Blender, needs ffmpeg on PATH, and uses only the
   Python standard library.
 
-Three complete, tested build scripts are in `assets/`. Read the one closest to
+Five complete, tested build scripts are in `assets/`. Read the one closest to
 the request and adapt it rather than starting from a blank file:
 
 - `assets/example_area_burst.py` - one-shot, measured circle template, top-down
   (sigil, flash, shockwave, fire, scorch, cracks, embers).
+- `assets/example_line_beam.py` - one-shot, measured line template: a beam
+  of light from the caster at the left edge (charge and aiming line, beam,
+  collapse, sparkles left on the path).
+- `assets/example_cone.py` - one-shot, measured cone template: a spray of
+  fire that leaves scorch. Read "Lines, cones and bolts" before adapting
+  either of these; both change material with one setting.
 - `assets/example_token_aura.py` - seamless loop that sits on a token: hollow
   halo, two plated rings with travelling lights, marks and sparkles, all
   around the rim with the centre left clear.
@@ -328,6 +334,116 @@ jump, plus optional clips to bring it in and out.
   appear or vanish envelope. Intro starts transparent; outro ends transparent.
 - Use separate build scripts or one script with a mode switch, and separate
   frames folders (`frames_dir=` in `init_scene`).
+
+## Lines, cones and bolts
+
+Lightning bolt, a ray, a breath weapon, burning hands, a magic missile: all
+of these leave the caster and travel one way. They share one shape,
+`fx.make_shape_beam`, which draws a line, a cone or a travelling bolt in any
+of seven materials, and two examples: `example_line_beam.py` and
+`example_cone.py`. Start from the one with the right geometry and set its
+`KIND`.
+
+### The material is not the colour
+
+`kind` changes what the inside and the edge are made of. Pick it from the
+damage type, then pick colours; never get a new material by recolouring
+another one. Frost made from blue fire still reads as fire.
+
+| kind | inside | edge | leave behind |
+|---|---|---|---|
+| `light` | straight fast streaks | smooth | sparkles, a glow on the path |
+| `fire` | billowing | tongues licking off | embers, scorch |
+| `lightning` | thin jagged strands that jump every frame, in a glow | forks | short arcs crackling on the path |
+| `cold` | facets like broken ice | barbed | frost on the ground |
+| `acid` | blobs and bubbles | drips, holes | a pooling stain |
+| `shadow` | smoke; dark core, pale rim | wisps | fading wisps |
+| `force` | a clear pane, chevrons travelling | ruled border | nothing, or runes |
+
+`shadow` is inverted: pass a dark `core` and a pale `edge`. In black it also
+makes good soot (the cone example's scorch). The right column is what the
+aftermath should be built from; it is not part of the shape.
+
+### Three geometries
+
+- **Line** (default): `color=(head, width, time, opacity)`. Give it
+  `flare=0.3` so it is a little wider at the caster; without that a still
+  frame does not show which way it is going.
+- **Cone** (`cone=True`, `aspect=1`): `color=(head, tail, time, opacity)`.
+  It always fills the template's angle, so the second channel is where its
+  near end is instead of a width.
+- **Bolt** (`bolt=0.28`): a line whose near end follows the head, so a
+  comet-shaped piece travels the length. Animate `head` from 0 to the far
+  end over the flight time.
+
+Stack the same outline several times, lowest first: a black backing
+(`soft=True`), a halo in the main colour (`soft=True`), the body with its
+`kind`, and for a line a thin ruled aiming line (`ragged=0.0,
+taper=(1, 1)`) with a narrow backing of its own so it shows on a light map.
+
+### Frame
+
+A line is padded to three squares tall with the line in the middle row; a
+cone's frame is its bounding square (`references/measurement.md`). Either
+way the caster is on the left edge, so whatever is centred on the caster or
+on the far end gets cut off. Inset those effects from the edge and cap their
+scale to the room they have: two of the three check failures while building
+the line example were exactly this.
+
+### Beats for a beam
+
+A beam is on screen for well under a second. What sells it is the time
+either side.
+
+1. *Charge, about a second.* A thin aiming line runs out to full length in
+   a third of that time, then holds. Light gathers at the caster: a growing
+   glow, a spinning sparkle, motes falling inward. Make everything speed up
+   toward the shot (drive it with the square of a 0..1 ramp), or the charge
+   is dead time. The school symbol goes here, at the caster, as large as the
+   room allows; a line has no centre to put it in.
+2. *Fire, two frames.* `fx.beam_envelope(age, line_width)` returns `(head,
+   width, opacity)` for the whole shot. `head` covers the length in two
+   frames: a beam that visibly crawls reads as a projectile. `width`
+   overshoots to about twice the template width for four frames.
+3. *The impact frame.* The frame after firing must be the busiest in the
+   file: a white flash over the whole beam for one or two frames, a coloured
+   fringe wider than the body, a ring kicked out at the caster. Take the
+   aiming line away on the firing frame or it shows through the beam.
+4. *Hold, half a second or less,* at the true template width.
+5. *Collapse to a thread.* Thinning reads as energy spent; fading a
+   full-width beam reads as a video dissolve. Lay a white-hot thread over the
+   last of it and cut that in three frames, so it snaps out instead of dimming.
+6. *Aftermath, a second.* Particles are born on the beam's two edges as it
+   thins and drift outward; scattering them evenly round the path makes them
+   look like a separate layer switched on afterwards. Under them, a faint
+   glow or stain along the path. Last frame empty.
+
+### Beats for a cone
+
+A cone is a spray, and the beam's rules mostly do not apply. It takes four
+or five frames to reach its length (`fx.out_pow`), it has no width to
+overshoot, and it ends by leaving: raise `tail` so the near end lets go of
+the caster and the cone dies away at the far end, with opacity following
+late. A short wind-up of six to eight frames is enough. Throw particles
+outward inside the template's angle (`math.atan(0.5)` either side of the
+centre line) and leave the material's mark on the ground as a fan.
+
+### What goes wrong
+
+- *A white bar.* The core must fill only the middle of the body; keep
+  emission strength near 1.1 and pass a darker `rim` so there is an outline
+  on a light map. Cones are scaled back automatically for the same reason.
+- *A capsule.* Round ends on a wide beam. The default tapers are pointed.
+- *Visible on frame 1.* A glow keyed with a resting opacity is there on the
+  first frame, which must be empty: multiply charge layers by a fade-in.
+- *Judged from stills.* Timing cannot be seen on a sheet. Say in the
+  hand-over that the pacing is unverified until the user has played it.
+
+`assets/beam_lab.py` renders all seven materials side by side in one frame,
+as lines, cones or bolts (`LAB=cones python TOOL build beam_lab.py`, then
+render and make a sheet). Run it before trusting a new or changed material:
+that is how every row in the table above was checked, and how the first
+lightning (a straight wire) and the first cones (white wedges) were caught.
 
 ## Symbols
 
